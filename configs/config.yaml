@@ -1,0 +1,63 @@
+# Orderbook Gateway Configuration
+
+server:
+  addr: ":8080"
+  read_timeout: 10s
+  write_timeout: 10s
+  idle_timeout: 120s
+  max_body_size: 1048576
+  shutdown_timeout: 10s
+
+engine:
+  wal_path: "orderbook.wal"
+
+gateway:
+  depth_throttle_ms: 100
+  ws_send_buffer: 256
+  feed_buffer: 4096
+  public_paths:
+    - "/api/v1/depth"
+    - "/api/v1/level1"
+    - "/api/v1/ticks"
+    - "/healthz"
+    - "/readyz"
+
+auth:
+  signature_window_sec: 30
+  rate_limits:
+    basic:
+      rate: 10
+      burst: 20
+    pro:
+      rate: 50
+      burst: 100
+    enterprise:
+      rate: 200
+      burst: 400
+
+settlement:
+  enabled: true
+  type: "file"
+  journal_path: "settlement.journal"
+
+api_keys:
+  - key: "test-api-key-001"
+    secret: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+    user_id: "trader-a"
+    tier: "basic"
+
+cors:
+  allowed_origins:
+    - "*"
+  allowed_methods:
+    - "GET"
+    - "POST"
+    - "DELETE"
+    - "OPTIONS"
+  allowed_headers:
+    - "Content-Type"
+    - "X-API-Key"
+    - "X-Signature"
+    - "X-Timestamp"
+    - "X-Request-ID"
+  max_age: 3600

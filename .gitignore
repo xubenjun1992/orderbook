@@ -1,0 +1,16 @@
+# WAL files
+*.wal
+
+# Settlement journals
+*.journal
+
+# Binaries
+orderbook
+orderbook.exe
+cmd/orderbook/orderbook
+cmd/orderbook/orderbook.exe
+
+# IDE
+.idea/
+.vscode/
+*.swp

@@ -107,6 +107,22 @@ type Trade struct {
 	Quantity     float64   `json:"quantity"`
 	TakerSide    OrderSide `json:"taker_side"`
 	Timestamp    time.Time `json:"timestamp"`
+	SettlementTx string    `json:"settlement_tx,omitempty"` // on-chain settlement transaction hash
+}
+
+// ─── On-Chain Settlement Interface ──────────────────────────────────────────
+
+// OnChainSettler is the interface for settling matched trades on-chain.
+// Implementations can target Ethereum, Solana, Cosmos, or any other chain.
+// The engine calls this after matching produces trades.
+type OnChainSettler interface {
+	// SettleBatch records a batch of trades on-chain.
+	// Returns the transaction hash and any error.
+	// If the error is non-nil, the caller should treat the settlement as failed.
+	SettleBatch(trades []*Trade) (txHash string, err error)
+
+	// SettleOrderStatus records an order status change (cancel, expire) on-chain.
+	SettleOrderStatus(order *Order) (txHash string, err error)
 }
 
 // ─── Order Constructors ──────────────────────────────────────────────────

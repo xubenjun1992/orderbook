@@ -15,6 +15,7 @@ type Engine struct {
 	stopCh chan struct{}
 	wg     sync.WaitGroup
 	wal    *WAL
+	settler OnChainSettler // optional on-chain settlement
 
 	cmdProcessed uint64
 }
@@ -114,6 +115,13 @@ func (e *Engine) GetLevel1() *Level1Data {
 	return resp.Level1
 }
 
+// SetSettler configures the on-chain settlement layer.
+// May be nil to disable settlement.
+func (e *Engine) SetSettler(s OnChainSettler) { e.settler = s }
+
+// Settler returns the current on-chain settler (may be nil).
+func (e *Engine) Settler() OnChainSettler { return e.settler }
+
 // WAL returns the WAL writer (may be nil).
 func (e *Engine) WAL() *WAL { return e.wal }
 
@@ -139,6 +147,20 @@ func (e *Engine) process(cmd Command) {
 			}
 		}
 
+		// On-chain settlement: record trades after WAL persistence.
+		// Settlement failure is logged but does NOT rollback — the trade
+		// is valid off-chain; settlement retries asynchronously.
+		if e.settler != nil && err == nil && len(trades) > 0 {
+			txHash, settleErr := e.settler.SettleBatch(trades)
+			if settleErr != nil {
+				log.Printf("[engine] settlement failed (will retry): %v", settleErr)
+			} else {
+				for _, t := range trades {
+					t.SettlementTx = txHash
+				}
+			}
+		}
+
 		cmd.RespCh <- Response{Trades: trades, Error: err}
 
 	case CmdCancelOrder:
@@ -147,6 +169,15 @@ func (e *Engine) process(cmd Command) {
 		if e.wal != nil && err == nil {
 			if walErr := e.wal.LogOrderCancelled(cmd.OrderID); walErr != nil {
 				err = fmt.Errorf("WAL write failed: %w", walErr)
+			}
+		}
+
+		// On-chain settlement for order cancellation.
+		if e.settler != nil && err == nil {
+			if order := e.ob.Indexer().GetOrder(cmd.OrderID); order != nil {
+				if _, settleErr := e.settler.SettleOrderStatus(order); settleErr != nil {
+					log.Printf("[engine] settlement of cancel failed: %v", settleErr)
+				}
 			}
 		}
 
