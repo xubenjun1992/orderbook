@@ -169,3 +169,13 @@ func (idx *Indexer) AllOrders() []*Order {
 	}
 	return result
 }
+
+// AllTrades returns a copy of all trades.
+func (idx *Indexer) AllTrades() []*Trade {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	result := make([]*Trade, len(idx.trades))
+	copy(result, idx.trades)
+	return result
+}

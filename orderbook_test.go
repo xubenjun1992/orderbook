@@ -509,47 +509,52 @@ func TestWALWriteAndReplay(t *testing.T) {
 	path := "test_wal.jsonl"
 	defer os.Remove(path)
 
-	// Write.
+	// Write — two-phase: intent before, result after.
 	wal, err := NewWAL(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	order := NewLimitOrderGTC("alice", Sell, 100, 5)
-	wal.LogOrderAccepted(order)
-
-	trade := &Trade{
+	if err := wal.LogOrderIntent(order); err != nil {
+		t.Fatal(err)
+	}
+	trades := []*Trade{{
 		ID:           NewTradeID(),
 		TakerOrderID: "t1",
 		MakerOrderID: order.ID,
 		Price:        100,
 		Quantity:     5,
 		Timestamp:    time.Now(),
+	}}
+	if err := wal.LogOrderResult(order, trades); err != nil {
+		t.Fatal(err)
 	}
-	wal.LogTrade(trade)
 	wal.LogOrderCancelled("order-cancelled-1")
 	wal.Close()
 
-	// Replay.
-	var entries []WALEntry
-	err = ReplayWAL(path, func(e WALEntry) error {
-		entries = append(entries, e)
-		return nil
-	})
+	// Replay with two-phase callbacks.
+	var intents []*Order
+	var completed []WALEntry
+	_, err = ReplayWAL(path, 0,
+		func(o *Order) error { intents = append(intents, o); return nil },
+		func(e WALEntry) error { completed = append(completed, e); return nil },
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 entries, got %d", len(entries))
+	if len(intents) != 0 {
+		t.Fatalf("expected 0 orphan intents, got %d", len(intents))
 	}
-	if entries[0].Type != WALOrderAccepted || entries[0].Order.ID != order.ID {
-		t.Fatal("first entry should be order accepted")
+	// Intent+Result pair → 1 completed; Cancel → 1 completed = 2 total.
+	if len(completed) != 2 {
+		t.Fatalf("expected 2 completed entries, got %d", len(completed))
 	}
-	if entries[1].Type != WALTradeExecuted {
-		t.Fatal("second entry should be trade")
+	if completed[0].Type != WALOrderResult {
+		t.Fatal("first completed should be order result")
 	}
-	if entries[2].Type != WALOrderCancelled {
-		t.Fatal("third entry should be cancelled")
+	if completed[1].Type != WALOrderCancelled {
+		t.Fatal("second completed should be cancelled")
 	}
 }
 

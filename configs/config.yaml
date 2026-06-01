@@ -35,6 +35,15 @@ auth:
       rate: 200
       burst: 400
 
+balance:
+  max_leverage: 1.0
+  default_asset: "USDT"
+  # initial_balances set at startup for testing:
+  # initial_balances:
+  #   trader-a:
+  #     USDT: 1000000
+  #     BASE: 100
+
 settlement:
   enabled: true
   type: "file"

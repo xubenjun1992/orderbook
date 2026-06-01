@@ -20,7 +20,15 @@ type Config struct {
 	Auth       AuthConfig       `yaml:"auth"`
 	CORS       CORSConfig       `yaml:"cors"`
 	Settlement SettlementConfig `yaml:"settlement"`
+	Balance    BalanceCfg       `yaml:"balance"`
 	APIKeys    []APIKey         `yaml:"api_keys"`
+}
+
+// BalanceCfg holds balance/leverage configuration.
+type BalanceCfg struct {
+	MaxLeverage      float64                       `yaml:"max_leverage"`
+	DefaultAsset     string                        `yaml:"default_asset"`
+	InitialBalances  map[string]map[string]float64 `yaml:"initial_balances,omitempty"`
 }
 
 // SettlementConfig holds on-chain settlement settings.
@@ -89,6 +97,11 @@ func NewServer(engine *orderbook.Engine, cfg Config) *Server {
 	// Wire on-chain settlement.
 	if cfg.Settlement.Enabled {
 		setupSettlement(engine, cfg.Settlement)
+	}
+
+	// Wire balance + leverage management.
+	if cfg.Balance.MaxLeverage > 0 || len(cfg.Balance.InitialBalances) > 0 {
+		setupBalance(engine.OrderBook(), cfg.Balance)
 	}
 
 	return &Server{
@@ -233,6 +246,23 @@ func (s *Server) publish(event *FeedEvent) {
 }
 
 // ─── Settlement Setup ───────────────────────────────────────────────────────
+
+func setupBalance(ob *orderbook.OrderBook, cfg BalanceCfg) {
+	bmCfg := orderbook.BalanceConfig{
+		MaxLeverage:      cfg.MaxLeverage,
+		DefaultAsset:     cfg.DefaultAsset,
+		InitialBalances:  cfg.InitialBalances,
+	}
+	if bmCfg.MaxLeverage <= 0 {
+		bmCfg.MaxLeverage = 1.0 // spot default
+	}
+	if bmCfg.DefaultAsset == "" {
+		bmCfg.DefaultAsset = "USDT"
+	}
+	bm := orderbook.NewBalanceManager(bmCfg)
+	ob.SetBalanceManager(bm)
+	slog.Info("balance manager enabled", "max_leverage", bmCfg.MaxLeverage)
+}
 
 func setupSettlement(engine *orderbook.Engine, cfg SettlementConfig) {
 	switch cfg.Type {

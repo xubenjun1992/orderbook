@@ -61,15 +61,16 @@ func (pl *priceLevel) isEmpty() bool {
 // All public methods are safe for concurrent use.
 type OrderBook struct {
 	mu       sync.RWMutex
-	bids     []*priceLevel          // descending by price
-	asks     []*priceLevel          // ascending by price
+	bids     []*priceLevel           // descending by price
+	asks     []*priceLevel           // ascending by price
 	bidIndex map[float64]*priceLevel // O(1) price → level
 	askIndex map[float64]*priceLevel
 
-	lastPrice float64
-	indexer   *Indexer
+	lastPrice  float64
+	indexer    *Indexer
 	marketData *MarketData
-	risk      *RiskController
+	risk       *RiskController
+	balance    *BalanceManager // optional balance + leverage tracking
 }
 
 // NewOrderBook creates a new OrderBook with default components.
@@ -98,6 +99,12 @@ func (ob *OrderBook) MarketData() *MarketData { return ob.marketData }
 
 // RiskController returns the risk controller.
 func (ob *OrderBook) RiskController() *RiskController { return ob.risk }
+
+// SetBalanceManager configures the balance/leverage tracking layer.
+func (ob *OrderBook) SetBalanceManager(bm *BalanceManager) { ob.balance = bm }
+
+// BalanceManager returns the balance manager (may be nil).
+func (ob *OrderBook) BalanceManager() *BalanceManager { return ob.balance }
 
 // ─── Price Level Operations ──────────────────────────────────────────────
 
@@ -218,10 +225,38 @@ func (ob *OrderBook) PlaceOrder(order *Order) (trades []*Trade, err error) {
 		return nil, fmt.Errorf("limit order must have positive price, got %.4f", order.Price)
 	}
 
+	// ── Phase 1b: Balance + Leverage (freeze assets BEFORE matching) ──
+	if ob.balance != nil {
+		if err := ob.balance.CheckOrderBalance(order, "USDT", ob.lastPrice); err != nil {
+			order.Status = Rejected
+			order.UpdatedAt = time.Now()
+			ob.indexer.RecordOrder(order)
+			return nil, err
+		}
+		if err := ob.balance.CheckLeverage(order.UserID); err != nil {
+			if order.Side == Buy {
+				ob.balance.Unfreeze(order.UserID, "USDT", order.Price*order.Quantity)
+			} else {
+				ob.balance.Unfreeze(order.UserID, "BASE", order.Quantity)
+			}
+			order.Status = Rejected
+			order.UpdatedAt = time.Now()
+			ob.indexer.RecordOrder(order)
+			return nil, err
+		}
+	}
+
 	// ── Phase 2: Matching (modifies book state; panic is recovered) ──
 
 	defer func() {
 		if r := recover(); r != nil {
+			if ob.balance != nil {
+				if order.Side == Buy {
+					ob.balance.Unfreeze(order.UserID, "USDT", order.Price*order.Quantity)
+				} else {
+					ob.balance.Unfreeze(order.UserID, "BASE", order.Quantity)
+				}
+			}
 			order.Status = Rejected
 			order.UpdatedAt = time.Now()
 			ob.indexer.RecordOrder(order)
@@ -241,9 +276,7 @@ func (ob *OrderBook) PlaceOrder(order *Order) (trades []*Trade, err error) {
 		trades = ob.matchGTC(order)
 	}
 
-	// ── Phase 3: Commit (record order + trades atomically) ───────────
-	// Order was NOT indexed before matching. Now we record it together
-	// with all resulting trades, ensuring a consistent view.
+	// ── Phase 3: Commit (record + transfer assets) ─────────────────────
 
 	ob.indexer.RecordOrder(order)
 	for _, t := range trades {
@@ -251,6 +284,24 @@ func (ob *OrderBook) PlaceOrder(order *Order) (trades []*Trade, err error) {
 		ob.marketData.RecordTrade(t)
 		if t.Price > 0 {
 			ob.lastPrice = t.Price
+		}
+		// Transfer assets between counterparties.
+		if ob.balance != nil {
+			taker := ob.indexer.GetOrder(t.TakerOrderID)
+			maker := ob.indexer.GetOrder(t.MakerOrderID)
+			if taker != nil && maker != nil {
+				ob.balance.Transfer(taker, maker, t.Price, t.Quantity, "BASE", "USDT")
+			}
+		}
+	}
+	// Unfreeze remaining for IOC/FOK/rejected orders.
+	if ob.balance != nil && order.Remaining() > 0 && order.Status != Cancelled && order.Status != Rejected {
+		if order.Status == Filled || order.Status == PartiallyFilled || order.TimeInForce == IOC {
+			if order.Side == Buy {
+				ob.balance.Unfreeze(order.UserID, "USDT", order.Remaining()*order.Price)
+			} else {
+				ob.balance.Unfreeze(order.UserID, "BASE", order.Remaining())
+			}
 		}
 	}
 
@@ -282,6 +333,15 @@ func (ob *OrderBook) CancelOrder(orderID string) error {
 
 	order.Status = Cancelled
 	order.UpdatedAt = time.Now()
+
+	// Unfreeze remaining balance.
+	if ob.balance != nil {
+		if order.Side == Buy {
+			ob.balance.Unfreeze(order.UserID, "USDT", order.Remaining()*order.Price)
+		} else {
+			ob.balance.Unfreeze(order.UserID, "BASE", order.Remaining())
+		}
+	}
 
 	// Remove from price index if the level is now empty.
 	if order.Side == Buy {
