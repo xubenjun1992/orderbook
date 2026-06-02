@@ -11,13 +11,13 @@ import (
 // All commands are processed sequentially by a single goroutine,
 // guaranteeing deterministic, race-free order matching.
 type Engine struct {
-	ob      *OrderBook
-	cmds    chan Command
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
-	wal     *WAL
-	settler OnChainSettler // optional on-chain settlement
-	persist *PersistWorker // async database persistence (separate goroutine)
+	ob        *OrderBook
+	cmds      chan Command
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+	wal       *WAL
+	settlement *SettlementEngine // async on-chain settlement (separate goroutine)
+	persist   *PersistWorker     // async database persistence (separate goroutine)
 
 	snapshotInterval time.Duration
 	cmdProcessed     uint64
@@ -98,9 +98,12 @@ func (e *Engine) Stop() {
 	if e.wal != nil {
 		e.wal.Close()
 	}
-	// Stop the async persister AFTER engine stops (no more events generated).
+	// Stop async workers AFTER engine stops (no more events generated).
 	if e.persist != nil {
 		e.persist.Stop()
+	}
+	if e.settlement != nil {
+		e.settlement.Stop()
 	}
 }
 
@@ -151,11 +154,11 @@ func (e *Engine) GetLevel1() *Level1Data {
 	return resp.Level1
 }
 
-// SetSettler configures the on-chain settlement layer.
-func (e *Engine) SetSettler(s OnChainSettler) { e.settler = s }
+// SetSettlementEngine configures the async on-chain settlement engine.
+func (e *Engine) SetSettlementEngine(se *SettlementEngine) { e.settlement = se }
 
-// Settler returns the current on-chain settler (may be nil).
-func (e *Engine) Settler() OnChainSettler { return e.settler }
+// SettlementEngine returns the settlement engine (may be nil).
+func (e *Engine) SettlementEngine() *SettlementEngine { return e.settlement }
 
 // SetPersister configures the async database persistence layer.
 // The persister runs in its own goroutine and does NOT block the engine.
@@ -194,16 +197,9 @@ func (e *Engine) process(cmd Command) {
 			}
 		}
 
-		// ── Phase 4: On-chain settlement ────────────────────────────────
-		if e.settler != nil && err == nil && len(trades) > 0 {
-			txHash, settleErr := e.settler.SettleBatch(trades)
-			if settleErr != nil {
-				log.Printf("[engine] settlement failed (will retry): %v", settleErr)
-			} else {
-				for _, t := range trades {
-					t.SettlementTx = txHash
-				}
-			}
+		// ── Phase 4: Async on-chain settlement (non-blocking) ──────────
+		if e.settlement != nil && err == nil && len(trades) > 0 {
+			e.settlement.Submit(&SettlementRequest{Type: "batch", Trades: trades})
 		}
 
 		// ── Phase 5: Async database persistence ─────────────────────────
@@ -229,12 +225,10 @@ func (e *Engine) process(cmd Command) {
 		// ── Phase 2: Cancel in memory ───────────────────────────────────
 		err := e.ob.CancelOrder(cmd.OrderID)
 
-		// ── Phase 3: On-chain settlement ────────────────────────────────
-		if e.settler != nil && err == nil {
+		// ── Phase 3: Async on-chain settlement ──────────────────────────
+		if e.settlement != nil && err == nil {
 			if order := e.ob.Indexer().GetOrder(cmd.OrderID); order != nil {
-				if _, settleErr := e.settler.SettleOrderStatus(order); settleErr != nil {
-					log.Printf("[engine] settlement of cancel failed: %v", settleErr)
-				}
+				e.settlement.Submit(&SettlementRequest{Type: "order_status", Order: order})
 			}
 		}
 

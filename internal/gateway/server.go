@@ -33,9 +33,9 @@ type BalanceCfg struct {
 
 // SettlementConfig holds on-chain settlement settings.
 type SettlementConfig struct {
-	Enabled    bool   `yaml:"enabled"`
-	Type       string `yaml:"type"`       // "file" (default) | custom implementation
-	JournalPath string `yaml:"journal_path"` // for "file" type
+	Enabled     bool   `yaml:"enabled"`
+	JournalPath string `yaml:"journal_path"`
+	MaxRetries  int    `yaml:"max_retries"`
 }
 
 // ServerConfig holds HTTP server settings.
@@ -293,22 +293,23 @@ func setupBalance(ob *orderbook.OrderBook, cfg BalanceCfg) {
 }
 
 func setupSettlement(engine *orderbook.Engine, cfg SettlementConfig) {
-	switch cfg.Type {
-	case "file", "":
-		path := cfg.JournalPath
-		if path == "" {
-			path = "settlement.journal"
-		}
-		seq, err := orderbook.NewFileSequencer(path)
-		if err != nil {
-			slog.Error("failed to create settlement sequencer", "err", err)
-			return
-		}
-		engine.SetSettler(seq)
-		slog.Info("settlement enabled", "type", "file", "journal", path)
-	default:
-		slog.Warn("unknown settlement type, skipping", "type", cfg.Type)
+	client := orderbook.NewLocalChainClient()
+	engCfg := orderbook.DefaultSettlementConfig()
+	if cfg.JournalPath != "" {
+		engCfg.JournalPath = cfg.JournalPath
 	}
+	if cfg.MaxRetries > 0 {
+		engCfg.MaxRetries = cfg.MaxRetries
+	}
+
+	se, err := orderbook.NewSettlementEngine(client, engCfg)
+	if err != nil {
+		slog.Error("failed to create settlement engine", "err", err)
+		return
+	}
+	se.Start()
+	engine.SetSettlementEngine(se)
+	slog.Info("settlement engine started", "journal", engCfg.JournalPath, "retries", engCfg.MaxRetries)
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

@@ -49,8 +49,8 @@ balance:
 
 settlement:
   enabled: true
-  type: "file"
   journal_path: "settlement.journal"
+  max_retries: 3
 
 api_keys:
   - key: "test-api-key-001"
