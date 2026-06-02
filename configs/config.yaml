@@ -10,6 +10,9 @@ server:
 
 engine:
   wal_path: "orderbook.wal"
+  persist_enabled: true
+  persist_path: "orderbook.db"
+  persist_buffer: 4096
 
 gateway:
   depth_throttle_ms: 100

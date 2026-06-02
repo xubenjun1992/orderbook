@@ -1,5 +1,9 @@
 # WAL files
 *.wal
+*.wal.snap
+
+# Database files
+*.db
 
 # Settlement journals
 *.journal

@@ -50,7 +50,10 @@ type ServerConfig struct {
 
 // EngineConfig holds engine-level settings.
 type EngineConfig struct {
-	WALPath string `yaml:"wal_path"`
+	WALPath        string `yaml:"wal_path"`
+	PersistEnabled bool   `yaml:"persist_enabled"`
+	PersistPath    string `yaml:"persist_path"`
+	PersistBuffer  int    `yaml:"persist_buffer"`
 }
 
 // GatewayConfig holds gateway-specific settings.
@@ -102,6 +105,11 @@ func NewServer(engine *orderbook.Engine, cfg Config) *Server {
 	// Wire balance + leverage management.
 	if cfg.Balance.MaxLeverage > 0 || len(cfg.Balance.InitialBalances) > 0 {
 		setupBalance(engine.OrderBook(), cfg.Balance)
+	}
+
+	// Wire async database persistence (separate goroutine).
+	if cfg.Engine.PersistEnabled {
+		setupPersister(engine, cfg.Engine)
 	}
 
 	return &Server{
@@ -246,6 +254,26 @@ func (s *Server) publish(event *FeedEvent) {
 }
 
 // ─── Settlement Setup ───────────────────────────────────────────────────────
+
+func setupPersister(engine *orderbook.Engine, cfg EngineConfig) {
+	path := cfg.PersistPath
+	if path == "" {
+		path = "orderbook.db"
+	}
+	fp, err := orderbook.NewFilePersister(path)
+	if err != nil {
+		slog.Error("failed to create persister", "err", err)
+		return
+	}
+	bufSize := cfg.PersistBuffer
+	if bufSize <= 0 {
+		bufSize = 4096
+	}
+	pw := orderbook.NewPersistWorker(fp, bufSize)
+	pw.Start()
+	engine.SetPersister(pw)
+	slog.Info("persister enabled", "path", path, "buffer", bufSize)
+}
 
 func setupBalance(ob *orderbook.OrderBook, cfg BalanceCfg) {
 	bmCfg := orderbook.BalanceConfig{

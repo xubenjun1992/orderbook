@@ -17,6 +17,7 @@ type Engine struct {
 	wg      sync.WaitGroup
 	wal     *WAL
 	settler OnChainSettler // optional on-chain settlement
+	persist *PersistWorker // async database persistence (separate goroutine)
 
 	snapshotInterval time.Duration
 	cmdProcessed     uint64
@@ -97,6 +98,10 @@ func (e *Engine) Stop() {
 	if e.wal != nil {
 		e.wal.Close()
 	}
+	// Stop the async persister AFTER engine stops (no more events generated).
+	if e.persist != nil {
+		e.persist.Stop()
+	}
 }
 
 // PlaceOrder submits an order to the matching engine. Safe for concurrent use.
@@ -152,6 +157,13 @@ func (e *Engine) SetSettler(s OnChainSettler) { e.settler = s }
 // Settler returns the current on-chain settler (may be nil).
 func (e *Engine) Settler() OnChainSettler { return e.settler }
 
+// SetPersister configures the async database persistence layer.
+// The persister runs in its own goroutine and does NOT block the engine.
+func (e *Engine) SetPersister(pw *PersistWorker) { e.persist = pw }
+
+// Persister returns the current persist worker (may be nil).
+func (e *Engine) Persister() *PersistWorker { return e.persist }
+
 // WAL returns the WAL writer (may be nil).
 func (e *Engine) WAL() *WAL { return e.wal }
 
@@ -194,6 +206,15 @@ func (e *Engine) process(cmd Command) {
 			}
 		}
 
+		// ── Phase 5: Async database persistence ─────────────────────────
+		// Send to separate goroutine — does NOT block the engine.
+		if e.persist != nil && err == nil {
+			e.persist.Enqueue(&PersistEvent{Type: PersistOrderInsert, Order: cmd.Order})
+			for _, t := range trades {
+				e.persist.Enqueue(&PersistEvent{Type: PersistTradeInsert, Trade: t})
+			}
+		}
+
 		cmd.RespCh <- Response{Trades: trades, Error: err}
 
 	case CmdCancelOrder:
@@ -214,6 +235,13 @@ func (e *Engine) process(cmd Command) {
 				if _, settleErr := e.settler.SettleOrderStatus(order); settleErr != nil {
 					log.Printf("[engine] settlement of cancel failed: %v", settleErr)
 				}
+			}
+		}
+
+		// ── Phase 4: Async database persistence ─────────────────────────
+		if e.persist != nil && err == nil {
+			if order := e.ob.Indexer().GetOrder(cmd.OrderID); order != nil {
+				e.persist.Enqueue(&PersistEvent{Type: PersistOrderUpdate, Order: order})
 			}
 		}
 
