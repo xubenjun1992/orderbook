@@ -20,8 +20,7 @@ type FullSnapshot struct {
 	Volume24h float64           `json:"volume_24h"`
 	TradeCnt  int               `json:"trade_count_24h"`
 	OpenPrice float64           `json:"open_price_24h"`
-	OpenSet   bool              `json:"open_set"`
-}
+	}
 
 // SaveSnapshot writes a full-state snapshot to disk.
 func SaveSnapshot(path string, ob *OrderBook, seqNum uint64) error {
@@ -41,7 +40,6 @@ func SaveSnapshot(path string, ob *OrderBook, seqNum uint64) error {
 		Volume24h: ob.marketData.volume24h,
 		TradeCnt:  ob.marketData.tradeCount24h,
 		OpenPrice: ob.marketData.openPrice24h,
-		OpenSet:   ob.marketData.openSet,
 	}
 
 	// Write to temp file + atomic rename.
@@ -104,7 +102,6 @@ func LoadSnapshot(path string, ob *OrderBook) (uint64, error) {
 	ob.marketData.volume24h = snap.Volume24h
 	ob.marketData.tradeCount24h = snap.TradeCnt
 	ob.marketData.openPrice24h = snap.OpenPrice
-	ob.marketData.openSet = snap.OpenSet
 	ob.marketData.mu.Unlock()
 
 	return snap.SeqNum, nil

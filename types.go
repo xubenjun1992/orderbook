@@ -197,21 +197,47 @@ func NewMarketOrder(userID string, side OrderSide, quantity float64) *Order {
 
 // ─── Market Data Types ───────────────────────────────────────────────────
 
-// Level1Data holds best bid/ask and 24h market statistics.
+// Level1Data holds best bid/ask and rolling 24h market statistics.
 type Level1Data struct {
-	BestBidPrice   float64 `json:"best_bid_price"`
-	BestBidQty     float64 `json:"best_bid_qty"`
-	BestAskPrice   float64 `json:"best_ask_price"`
-	BestAskQty     float64 `json:"best_ask_qty"`
-	LastPrice      float64 `json:"last_price"`
-	LastQty        float64 `json:"last_qty"`
-	High24h        float64 `json:"high_24h"`
-	Low24h         float64 `json:"low_24h"`
-	Volume24h      float64 `json:"volume_24h"`
-	TradeCount24h  int     `json:"trade_count_24h"`
-	OpenPrice24h   float64 `json:"open_price_24h"`
-	Spread         float64 `json:"spread"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	BestBidPrice  float64 `json:"best_bid_price"`
+	BestBidQty    float64 `json:"best_bid_qty"`
+	BestAskPrice  float64 `json:"best_ask_price"`
+	BestAskQty    float64 `json:"best_ask_qty"`
+	LastPrice     float64 `json:"last_price"`
+	LastQty       float64 `json:"last_qty"`
+	High24h       float64 `json:"high_24h"`
+	Low24h        float64 `json:"low_24h"`
+	Volume24h     float64 `json:"volume_24h"`
+	TradeCount24h int     `json:"trade_count_24h"`
+	OpenPrice24h  float64 `json:"open_price_24h"`
+	VWAP          float64 `json:"vwap"`     // volume-weighted average price (24h)
+	Spread        float64 `json:"spread"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// KlineInterval defines a candle interval.
+type KlineInterval string
+
+const (
+	Kline1m  KlineInterval = "1m"
+	Kline5m  KlineInterval = "5m"
+	Kline15m KlineInterval = "15m"
+	Kline30m KlineInterval = "30m"
+	Kline1h  KlineInterval = "1h"
+	Kline4h  KlineInterval = "4h"
+	Kline1d  KlineInterval = "1d"
+)
+
+// OHLCV is a single K-line candle.
+type OHLCV struct {
+	OpenTime  time.Time `json:"open_time"`
+	CloseTime time.Time `json:"close_time"`
+	Open      float64   `json:"open"`
+	High      float64   `json:"high"`
+	Low       float64   `json:"low"`
+	Close     float64   `json:"close"`
+	Volume    float64   `json:"volume"`
+	Trades    int       `json:"trades"`
 }
 
 // PriceLevelSnapshot is a single price level summary.

@@ -134,6 +134,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /api/v1/depth", s.handleDepth)
 	mux.HandleFunc("GET /api/v1/level1", s.handleLevel1)
 	mux.HandleFunc("GET /api/v1/ticks", s.handleTicks)
+	mux.HandleFunc("GET /api/v1/klines", s.handleKlines)
 
 	// Order management (authenticated).
 	mux.HandleFunc("POST /api/v1/orders", s.handlePlaceOrder)

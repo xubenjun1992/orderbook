@@ -265,6 +265,22 @@ func (s *Server) handleTicks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, Response{Success: true, Data: map[string]any{"ticks": ticks}})
 }
 
+// ─── GET /api/v1/klines ─────────────────────────────────────────────────────
+
+func (s *Server) handleKlines(w http.ResponseWriter, r *http.Request) {
+	interval := orderbook.KlineInterval(r.URL.Query().Get("interval"))
+	if interval == "" {
+		interval = orderbook.Kline1h
+	}
+	limit := clampInt(r.URL.Query().Get("limit"), 100, 500)
+
+	klines := s.engine.OrderBook().MarketData().GetKlines(interval, limit)
+	writeJSON(w, http.StatusOK, Response{
+		Success: true,
+		Data:    map[string]any{"klines": klines, "interval": interval},
+	})
+}
+
 // ─── Health / Readiness ─────────────────────────────────────────────────────
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
